@@ -27,7 +27,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import pyperclip
 
-from .. import cleanup, config, history, meetings, palette as P, whisper_engine
+from .. import (cleanup, cohere_engine, config, history, meetings, palette as P,
+                whisper_engine)
 from . import theme
 from .scale import px
 from .activity import ActivityCard, FRAME_MS
@@ -72,7 +73,8 @@ SOURCES = (("both", "Mic + system audio"), ("mic", "Microphone only"))
 SOURCE_LABELS = dict(SOURCES)
 
 # Same words as Settings, so the two pickers read as one setting.
-ENGINES = (("parakeet", "Parakeet (fast)"), ("whisper", "Whisper (slower, wider)"))
+ENGINES = (("parakeet", "Parakeet (fast)"), ("whisper", "Whisper (slower, wider)"),
+           ("cohere", "Cohere (Arabic too)"))
 ENGINE_LABELS = dict(ENGINES)
 RAIL_W = 250             # logical px: the meeting list beside an open meeting
 
@@ -275,6 +277,9 @@ class MeetingsFrame(tk.Frame):
                                         self._save_source, 20)
         self._engine_box = self._option(opts, "Engine", self._engine, ENGINES,
                                         self._save_engine, 22)
+        if cfg.get("meeting_engine") == "cohere" and not cohere_engine.available(cfg):
+            cohere_engine.ensure(cfg)          # chosen earlier, model never fetched
+            self.after(0, self._cohere_tick)
         self._option(opts, "Output", self._treat, TREATMENTS,
                      self._save_treatment, 20)
 
@@ -335,9 +340,13 @@ class MeetingsFrame(tk.Frame):
             if label == self._engine.get():
                 self._app.cfg["meeting_engine"] = key
                 config.save(self._app.cfg)
-                if key == "whisper" and not whisper_engine.available(self._app.cfg):
+                cfg = self._app.cfg
+                if key == "whisper" and not whisper_engine.available(cfg):
                     self._say("Whisper model not found. Expected "
-                              f"{whisper_engine.model_path(self._app.cfg)}", bad=True)
+                              f"{whisper_engine.model_path(cfg)}", bad=True)
+                elif key == "cohere":
+                    cohere_engine.ensure(cfg, retry=True)
+                    self._cohere_tick()
                 else:
                     self._say("")
                 return
@@ -384,6 +393,15 @@ class MeetingsFrame(tk.Frame):
             log.exception("import failed to queue")
             self._say(f"Could not import that file: {exc}", bad=True)
         self.refresh()
+
+    def _cohere_tick(self) -> None:
+        """Show the Cohere download's progress here too; stops when it ends."""
+        msg = cohere_engine.status(self._app.cfg)
+        if self._app.cfg.get("meeting_engine") != "cohere":
+            return
+        self._say(msg[0] if msg else "Cohere model ready.", bad=bool(msg and msg[1]))
+        if cohere_engine.busy():
+            self.after(1000, self._cohere_tick)
 
     def _say(self, text: str, bad: bool = False) -> None:
         self._msg.configure(text=text, fg=P.DANGER if bad else P.MUTED)
@@ -636,7 +654,17 @@ class MeetingsFrame(tk.Frame):
         widget.configure(state="normal")
         widget.delete("1.0", "end")
         for chunk, tag in lines:
-            widget.insert("end", chunk, tag or ())
+            if tag is None and theme.has_rtl(chunk):
+                # line by line: an Arabic line gets the RTL face and right
+                # alignment (the "rtl" tag), and its marks only on screen
+                for part in chunk.splitlines(keepends=True):
+                    body = part.rstrip("\n")
+                    if theme.is_rtl(body):
+                        widget.insert("end", theme.bidi(body) + part[len(body):], "rtl")
+                    else:
+                        widget.insert("end", part)
+            else:
+                widget.insert("end", chunk, tag or ())
         widget.configure(state="disabled")
 
     def _show_list(self) -> None:
@@ -708,12 +736,18 @@ class MeetingsFrame(tk.Frame):
         lines = []
         for seg in m["segments"]:
             who = "Me" if seg["channel"] == "me" else "Them"
-            if labelled:
-                lines.append((f"{_clock(seg['start'])} {who}: ",
-                              "me" if who == "Me" else "them"))
+            tag = "me" if labelled and who == "Me" else "them"
+            stamp = f"{_clock(seg['start'])} {who}" if labelled else _clock(seg["start"])
+            text = seg["text"] or ""
+            if theme.is_rtl(text):
+                # the stamp on its own right-aligned line above: Tk draws each
+                # tagged run left to right, so beside the text it lands on the
+                # wrong side, or after the last wrapped line
+                lines.append((f"{stamp}\n", (tag, "rtl", "stamp")))
+                lines.append((theme.bidi(text) + "\n", "rtl"))
             else:
-                lines.append((f"{_clock(seg['start'])} ", "them"))
-            lines.append(((seg["text"] or "") + "\n", None))
+                lines.append((f"{stamp}: " if labelled else f"{stamp} ", tag))
+                lines.append((text + "\n", None))
         if not lines:
             lines = [("Nothing transcribed yet.\n", "muted")]
         self._write(self._transcript, lines)
@@ -879,6 +913,7 @@ class MeetingsFrame(tk.Frame):
             box.tag_configure("head", foreground=P.ACCENT, font=theme.F.eyebrow)
             box.tag_configure("muted", foreground=P.MUTED)
             box.tag_configure("bad", foreground=P.DANGER)
+            box.tag_configure("stamp", spacing3=0, font=theme.F.small)   # hugs its line
         self._set_tab(self._tab)
         # rows carry their colours from build time, so refresh() rebuilds them
         self.refresh()

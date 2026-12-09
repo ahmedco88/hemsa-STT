@@ -9,7 +9,8 @@ the local Ollama and the page lives for the whole session inside the shell.
 import tkinter as tk
 from tkinter import ttk
 
-from .. import audio, cleanup, config, hotkey, palette as P, whisper_engine, winutil
+from .. import (audio, cleanup, cohere_engine, config, hotkey, palette as P,
+                whisper_engine, winutil)
 from . import theme
 from .scale import px
 from .widgets import PillButton, RoundCard, ScrollFrame, Toggle
@@ -18,9 +19,16 @@ PAD = 40                 # logical px, through px() at use time
 POLL_MS = 3000
 
 _MODEL_HINT = "Used only in Full mode. Choose from the models Ollama has on this PC."
-_ENGINES = {"parakeet": "Parakeet (fast)", "whisper": "Whisper (slower, wider)"}
-_WHISPER_HINT = ("Meetings and imported files only; dictation always uses Parakeet. "
-                 "Whisper takes about as long as the recording.")
+_ENGINES = {"parakeet": "Parakeet (fast)", "whisper": "Whisper (slower, wider)",
+            "cohere": "Cohere (Arabic too)"}
+_WHISPER_HINT = ("Meetings and imported files only; dictation has its own choice above. "
+                 "Whisper and Cohere can take about as long as the recording.")
+_DICT_ENGINES = {"parakeet": "Parakeet (English)", "cohere": "Cohere (Arabic too)"}
+_DICT_HINT = "Cohere for Arabic and 12 other languages. Parakeet is the fastest for English."
+_LANG_HINT = {"cohere": "Auto picks the language for each dictation.",
+              "parakeet": "Cohere only. Parakeet is English only."}
+_ENGLISH_ONLY = ("Arabic and other non-English text skips the word list, cleanup and "
+                 "number rules, which are English only. Check names and numbers.")
 
 _AUTOSTART_OK = "Hemsa opens in the tray when you sign in."
 _AUTOSTART_BLOCKED = ("Windows has this switched off under Task Manager, Startup apps. "
@@ -74,6 +82,38 @@ class SettingsPage(tk.Frame):
 
         cfg = self.app.cfg
 
+        # Dictation first: since 0.7 the engine is the choice that changes most, and
+        # its status lives on its own card rather than in a footer card far below.
+        body = self._card("Dictation")
+        right = self._row(body, "Speech engine", _DICT_HINT, first=True)
+        self.deng_var = tk.StringVar(value=_DICT_ENGINES[cfg.get("dictation_engine", "parakeet")])
+        deng = ttk.Combobox(right, textvariable=self.deng_var, state="readonly", width=24,
+                            values=list(_DICT_ENGINES.values()), style="Hemsa.TCombobox")
+        deng.pack()
+        deng.bind("<<ComboboxSelected>>", lambda e: self._set_dictation(
+            "dictation_engine",
+            next(k for k, v in _DICT_ENGINES.items() if v == self.deng_var.get())))
+        right = self._row(body, "Language", "")
+        self.lang_hint = self._last_hint
+        self.lang_hint.pack(anchor="w", pady=(px(1), 0))
+        self.dlang_var = tk.StringVar()
+        self.dlang = ttk.Combobox(right, textvariable=self.dlang_var, state="readonly",
+                                  width=24, values=[n for _, n in cohere_engine.LANGUAGES],
+                                  style="Hemsa.TCombobox")
+        self.dlang.pack()
+        self.dlang.bind("<<ComboboxSelected>>", lambda e: self._set_dictation(
+            "dictation_language",
+            next(k for k, n in cohere_engine.LANGUAGES if n == self.dlang_var.get())))
+        self.engine_dot, self.engine_lbl = self._status_row(body, "Status", "")
+        self.engine_lbl.configure(wraplength=px(340), justify="right")
+        line = tk.Frame(body, height=px(1))
+        line.pack(fill="x", padx=px(18))
+        self._lines.append(line)
+        self._english_only = ttk.Label(body, text=_ENGLISH_ONLY, style="CardMuted.TLabel",
+                                       wraplength=px(600), justify="left")
+        self._english_only.pack(anchor="w", padx=px(20), pady=(px(10), px(12)))
+        self._sync_dictation()
+
         body = self._card("General")
         right = self._row(body, "Push-to-talk key", "Hold it, speak, let go.", first=True)
         self.key_var = tk.StringVar(value=cfg["hotkey"])
@@ -110,9 +150,17 @@ class SettingsPage(tk.Frame):
         self._toggle(body, "Show words as I speak",
                      "A rough draft in the pill while you talk. Turn it off when "
                      "sharing your screen.", "live_preview")
+        self._toggle(body, "Floating orb", "Click it to dictate without the key.", "show_orb",
+                     extra=lambda: self.app.orb.show(self.app.cfg["show_orb"]))
+        self._toggle(body, "Check GitHub for updates on start",
+                     "Asks GitHub for the latest version number. It sends nothing "
+                     "about you.",
+                     "update_check")
+
+        body = self._card("Typing")
         self._toggle(body, "Fit text to the cursor",
                      "Mid-sentence, adds the space and drops the capital and full stop. "
-                     "Names and acronyms keep their capitals.", "fit_to_cursor")
+                     "Names and acronyms keep their capitals.", "fit_to_cursor", first=True)
         self._toggle(body, "Check the text arrived",
                      "Reads the text box back after pasting, so the Copy text button "
                      "appears only when it really went missing.", "verify_paste")
@@ -120,12 +168,6 @@ class SettingsPage(tk.Frame):
                      "Fix a word straight after dictating and Hemsa offers to add the "
                      "spelling to your word list. Never adds it on its own.",
                      "learn_corrections")
-        self._toggle(body, "Floating orb", "Click it to dictate without the key.", "show_orb",
-                     extra=lambda: self.app.orb.show(self.app.cfg["show_orb"]))
-        self._toggle(body, "Check GitHub for updates on start",
-                     "Asks GitHub for the latest version number. It sends nothing "
-                     "about you.",
-                     "update_check")
 
         body = self._card("Cleanup")
         right = self._row(body, "Tidy up dictation", _HINTS[cfg.get("cleanup_mode", "off")],
@@ -202,8 +244,9 @@ class SettingsPage(tk.Frame):
                             values=list(_ENGINES.values()), style="Hemsa.TCombobox")
         meng.pack()
         meng.bind("<<ComboboxSelected>>", lambda e: self._set_meeting_engine())
-        right = self._row(body, "Whisper language",
-                          "Auto-detect can pick the wrong language for a whole recording.")
+        right = self._row(body, "Meeting language",
+                          "For Whisper and Cohere. Auto-detect can pick the wrong "
+                          "language for a whole recording.")
         self.mlang_var = tk.StringVar(value=dict(whisper_engine.LANGUAGES)[
             cfg.get("meeting_language", "en")])
         mlang = ttk.Combobox(right, textvariable=self.mlang_var, state="readonly", width=22,
@@ -216,10 +259,6 @@ class SettingsPage(tk.Frame):
                      "mic, Hemsa asks whether to record. It never starts by itself. Get "
                      "everyone's consent before recording. Calls in a browser are not "
                      "noticed.", "meeting_prompt")
-
-        body = self._card("On this PC")
-        self.engine_dot, self.engine_lbl = self._status_row(
-            body, "Speech engine", "Parakeet v2 (English)", first=True)
 
         foot = tk.Frame(self._page)
         foot.pack(fill="x", padx=px(PAD), pady=(px(18), px(20)))
@@ -355,6 +394,8 @@ class SettingsPage(tk.Frame):
         self.keep_var.set(_KEEP.get(cfg.get("ollama_keep_alive"), "30 minutes"))
         self._build_apps()
         self.meng_var.set(_ENGINES[cfg.get("meeting_engine", "parakeet")])
+        self.mlang_var.set(dict(whisper_engine.LANGUAGES)[cfg.get("meeting_language", "en")])
+        self._sync_dictation()
         self._update_engine_hint()
         self._update_hint()
         self._update_autostart_hint()
@@ -396,22 +437,49 @@ class SettingsPage(tk.Frame):
     def _set_meeting_engine(self) -> None:
         key = next(k for k, v in _ENGINES.items() if v == self.meng_var.get())
         self._set("meeting_engine", key)
+        cohere_engine.ensure(self.app.cfg, retry=True)
         self._update_engine_hint()
+
+    def _sync_dictation(self) -> None:
+        """Pickers from the config; the language box is greyed out under Parakeet,
+        where it would do nothing."""
+        cfg = self.app.cfg
+        eng = cfg.get("dictation_engine", "parakeet")
+        self.deng_var.set(_DICT_ENGINES[eng])
+        self.dlang_var.set(dict(cohere_engine.LANGUAGES)[cfg.get("dictation_language", "ar")])
+        self.dlang.configure(state="readonly" if eng == "cohere" else "disabled")
+        self.lang_hint.configure(text=_LANG_HINT[eng])
+
+    def _set_dictation(self, key: str, value: str) -> None:
+        self._set(key, value)
+        self._sync_dictation()
+        self.app.set_dictation_engine()
+        self._update_engine_hint()
+        self._refresh_status()
 
     def _set_meeting_language(self) -> None:
         key = next(k for k, n in whisper_engine.LANGUAGES if n == self.mlang_var.get())
         self._set("meeting_language", key)
+        self._update_engine_hint()
 
     def _update_engine_hint(self) -> None:
         # Naming the missing file here, not at the first failed meeting: Whisper is
         # chosen now and its absence would otherwise surface an hour later.
-        if (self.app.cfg.get("meeting_engine") == "whisper"
-                and not whisper_engine.available(self.app.cfg)):
+        cfg = self.app.cfg
+        choice = cfg.get("meeting_engine")
+        cohere_engine.ensure(cfg)
+        msg = cohere_engine.status(cfg)
+        if cohere_engine.chosen(cfg) and cohere_engine.busy():
+            self.after(1000, self._update_engine_hint)
+        if choice == "whisper" and not whisper_engine.available(cfg):
             self.engine_hint.configure(
-                text="Whisper model not found. Expected "
-                     f"{whisper_engine.model_path(self.app.cfg)}")
+                text=f"Whisper model not found. Expected {whisper_engine.model_path(cfg)}")
+        elif choice == "cohere" and msg:
+            self.engine_hint.configure(text=msg[0], foreground=P.DANGER if msg[1] else P.WARN)
+            return
         else:
             self.engine_hint.configure(text=_WHISPER_HINT)
+        self.engine_hint.configure(foreground="")      # back to the style: follows a theme switch
 
     def _apply_autostart(self) -> None:
         try:
@@ -512,14 +580,24 @@ class SettingsPage(tk.Frame):
         if self._poll_id is not None:
             self.after_cancel(self._poll_id)
             self._poll_id = None
-        e = self.app.engine
-        text, colour = {
-            "loading": ("Parakeet v2 (English), loading…", P.WARN),
-            "loaded": ("Parakeet v2 (English), loaded", P.OK_INK),
-            "error": (f"Engine error: {e.error}", P.DANGER),
-        }[e.state]
+        e = self.app.ctl.engine
+        name = ("Parakeet v2 (English)" if e is self.app.engine else
+                f"Cohere Nano ({dict(cohere_engine.LANGUAGES).get(e.lang, e.lang)})")
+        msg = cohere_engine.status(self.app.cfg) if e is not self.app.engine else None
+        if msg:
+            # the download, on the row that is waiting for it: amber while it runs,
+            # red when it failed, with the way to retry in the words
+            text, colour = msg[0], P.DANGER if msg[1] else P.WARN
+        elif e.state == "error" and getattr(e, "_phase", "") == "waiting":
+            text, colour = f"{name}, waiting for the download…", P.WARN
+        else:
+            text, colour = {
+                "loading": (f"{name}, loading…", P.WARN),
+                "loaded": (f"{name}, loaded", P.OK_INK),
+                "error": (f"Engine error: {e.error}", P.DANGER),
+            }[e.state]
         self.engine_lbl.configure(text=text, foreground=colour)
-        self.engine_dot.itemconfigure("dot", fill=P.OK if e.state == "loaded" else colour)
+        self.engine_dot.itemconfigure("dot", fill=P.OK if colour == P.OK_INK else colour)
         # Ollama's status is an HTTP call, so this chain runs only between on_show and
         # on_hide - never for the life of the session.
         s, names = cleanup.probe(self.app.cfg)

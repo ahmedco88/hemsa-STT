@@ -9,8 +9,8 @@ import sys
 import tkinter as tk
 from pathlib import Path
 
-from . import config, controller, hotkey as hotkey_mod, meeting_detect, meeting_jobs, \
-    meetings, model_manifest, palette, winutil
+from . import cohere_engine, config, controller, hotkey as hotkey_mod, meeting_detect, \
+    meeting_jobs, meetings, model_manifest, palette, winutil
 from .engine import Engine
 
 MEETING_POLL_MS = 5000   # meeting-app mic check; one registry scan, measured 1.4 ms
@@ -63,8 +63,8 @@ class App:
             self.cfg["hotkey"] = "ctrl+win"
             config.save(self.cfg)
 
-        self.engine = Engine(self.cfg)
-        self.ctl = controller.Controller(self.cfg, self.engine, self.post)
+        self.engine = Engine(self.cfg)         # Parakeet: meetings, and English dictation
+        self.ctl = controller.Controller(self.cfg, self._dictation_engine(), self.post)
 
         # on_change fires from the job thread as well as the UI thread, so it is
         # wrapped in post(): every Tk call below happens on the main thread only.
@@ -75,6 +75,7 @@ class App:
         self.hud = hud_mod.Hud(self.root, self.ctl._recorder)
         self.orb = orb_mod.Orb(self.root, self.cfg, self.ctl.orb_click,
                                menu=orb_menu_mod.OrbMenu(self.root, self))
+        self.hud.avoid = self.orb.win     # an orb parked bottom-centre must stay visible
         self.chip = chip_mod.CopyChip(self.root, self.orb, lambda: self.ctl.last_text)
         # the one window; pages build on first open. History and Stats live on Home.
         self.shell = shell_mod.Shell(self.root, self, pages={
@@ -89,6 +90,7 @@ class App:
         self.ctl.on_cleanup_blocked = self.chip.notice
         self.ctl.on_preview = self.hud.set_text
         self.ctl.on_learn_offer = lambda word: self.chip.offer(word, self._add_word)
+        self.ctl.on_engine_error = self.chip.not_ready
 
         self.hotkey = hotkey_mod.Hotkey(
             lambda: self.post(self.ctl.hotkey_press),
@@ -195,6 +197,18 @@ class App:
         self.tray.icon = tray_mod._icon_image(meeting)
 
     # ---- tray / settings actions (main thread) ----
+    def _dictation_engine(self):
+        """Parakeet stays loaded either way (meetings use it), so going back to it
+        is instant. Cohere is built fresh on each choice: its prompt is fixed at load."""
+        if self.cfg.get("dictation_engine") == "cohere":
+            return cohere_engine.Dictation(self.cfg)
+        return self.engine
+
+    def set_dictation_engine(self) -> None:
+        """Called after Settings changes the dictation engine or language."""
+        cohere_engine.ensure(self.cfg, retry=True)
+        self.ctl.engine = self._dictation_engine()
+
     def set_cleanup_mode(self, mode: str) -> None:
         if mode not in config.CLEANUP_MODES:
             return
@@ -332,6 +346,22 @@ def selftest() -> int:
             import numpy as np
             out = eng.transcribe(np.zeros(16000, dtype=np.float32))
             print(f"transcribe : ok (1 s silence -> {out!r})")
+    # AFTER Parakeet, as in the app: sherpa_onnx's onnxruntime.dll (1.27) is already in
+    # the process, and onnxruntime must still load and report its OWN 1.32 here.
+    from . import cohere_engine
+    try:
+        import onnxruntime as ort
+        co = f"runtime ok (onnxruntime {ort.get_version_string()})"
+    except Exception as exc:
+        co = f"runtime MISSING ({exc})"
+    print(f"cohere     : {co}, model {'found' if cohere_engine.available(cfg) else 'absent'}")
+    if cohere_engine.available(cfg) and co.startswith("runtime ok"):
+        import numpy as np
+        try:
+            text = cohere_engine.CohereEngine(cfg).transcribe(np.zeros(16000, np.float32))
+            print(f"cohere run : ok (1 s silence -> {text!r})")
+        except Exception as exc:
+            print(f"cohere run : FAIL ({exc})")
     return 0
 
 

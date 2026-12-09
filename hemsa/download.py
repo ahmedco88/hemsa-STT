@@ -2,7 +2,8 @@
 
 Public Hugging Face repo, no token, no account. Four plain files - deliberately
 NOT an archive, so nothing is ever extracted and there is no zip-slip surface.
-The only network calls Hemsa makes are this download and the opt-in update check.
+The only network calls Hemsa makes are this download (also used for the optional Cohere
+meetings model, when the user chooses it) and the opt-in update check.
 
 Model licence: CC-BY-4.0 (csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8).
 """
@@ -40,8 +41,8 @@ FILES = model_manifest.FILES
 TOTAL_BYTES = model_manifest.TOTAL_BYTES
 
 
-def file_url(f) -> str:
-    return f"{BASE_URL}/{f.name}"
+def file_url(f, base: str = BASE_URL) -> str:
+    return f"{base}/{f.name}"
 
 
 class Cancelled(Exception):
@@ -86,12 +87,13 @@ def _check_space(dest: Path, want: int) -> None:
                       f"{(want + HEADROOM) // (1 << 20)} MB needed")
 
 
-def _fetch(f, dest: Path, on_chunk, cancel: threading.Event) -> None:
+def _fetch(f, dest: Path, on_chunk, cancel: threading.Event, base: str = BASE_URL) -> None:
     """Download one file to <name>.part, resuming if a partial exists, verify the
     checksum, then rename into place. The rename is the only moment the real
     filename appears, so a killed download can never look like a working model."""
     final = dest / f.name
     part = dest / (f.name + ".part")
+    final.parent.mkdir(parents=True, exist_ok=True)     # names may hold a subfolder
 
     have = part.stat().st_size if part.exists() else 0
     if have > f.size:                 # junk from an aborted or changed download
@@ -106,7 +108,7 @@ def _fetch(f, dest: Path, on_chunk, cancel: threading.Event) -> None:
         log.info("resuming %s at %d bytes", f.name, have)
 
     headers = {"Range": f"bytes={have}-"} if have else {}
-    with requests.get(file_url(f), stream=True, timeout=TIMEOUT, headers=headers) as r:
+    with requests.get(file_url(f, base), stream=True, timeout=TIMEOUT, headers=headers) as r:
         r.raise_for_status()          # before reading a byte: a 404 HTML page
         _check_transport(r)           # streamed to disk fails much later, opaquely
         if have and r.status_code != 206:
@@ -132,20 +134,22 @@ def _fetch(f, dest: Path, on_chunk, cancel: threading.Event) -> None:
     log.info("%s verified (%d bytes)", f.name, f.size)
 
 
-def run(dest: Path, on_progress=None, cancel: threading.Event | None = None) -> None:
-    """Fetch every missing file into dest.
+def run(dest: Path, on_progress=None, cancel: threading.Event | None = None,
+        files=None, base_url: str = BASE_URL, extra_space: int = 0) -> None:
+    """Fetch every missing file into dest (Parakeet's by default; another model
+    passes its own still-needed `files` and `base_url`).
 
     on_progress(done_bytes, total_bytes, label) is called from THIS thread - the
     caller is responsible for getting it to the UI thread safely.
     Raises Cancelled, VerifyFailed, OSError or requests exceptions.
     """
     cancel = cancel or threading.Event()
-    todo = needed(dest)
+    todo = needed(dest) if files is None else list(files)
     if not todo:
         return
     dest.mkdir(parents=True, exist_ok=True)
     total = sum(f.size for f in todo)
-    _check_space(dest, total)
+    _check_space(dest, total + extra_space)
 
     done = 0
     for f in todo:
@@ -163,7 +167,7 @@ def run(dest: Path, on_progress=None, cancel: threading.Event | None = None) -> 
         part = dest / (f.name + ".part")
         if part.exists():
             done += min(part.stat().st_size, f.size)
-        _fetch(f, dest, on_chunk, cancel)
+        _fetch(f, dest, on_chunk, cancel, base_url)
         done = base + f.size
         if on_progress:
             on_progress(done, total, f.name)

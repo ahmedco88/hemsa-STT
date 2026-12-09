@@ -33,6 +33,17 @@ def app_key(hwnd: int) -> str:
     return path.replace("/", "\\").rsplit("\\", 1)[-1].lower()
 
 
+def english(lang: str, text: str) -> bool:
+    """Whether the English-only passes (word list, cleanup, digits, spoken commands,
+    correction learning) may touch this text. Parakeet has no `lang` and is "en".
+    Auto-detect goes by the script: any letter outside Latin means not English.
+    ponytail: a Latin-script language under "auto" (French, Spanish) still gets the
+    English passes; add a real language tag if Cohere's output ever carries one."""
+    if lang == "en":
+        return True
+    return lang == "auto" and all(c < "ɐ" for c in text if c.isalpha())
+
+
 def effective_mode(cfg: dict, app: str) -> str:
     """The cleanup mode for dictation into app: its own rule if it has one."""
     mode = (cfg.get("app_rules") or {}).get(app, {}).get("cleanup_mode")
@@ -51,6 +62,7 @@ class Controller:
         self.on_cleanup_blocked = lambda nums: None   # UI hook: the model invented a number
         self.on_preview = lambda text: None      # UI hook: draft words while recording
         self.on_learn_offer = lambda word: None  # UI hook: a corrected word worth listing
+        self.on_engine_error = lambda msg: None  # UI hook: keypress refused, engine not ready
         self._utter = 0                          # bumped per dictation; ends a watch
         self.last_text = ""
         self._preview_gen = 0                    # bumped per utterance; stale passes drop
@@ -61,6 +73,7 @@ class Controller:
         self._recorder = audio.Recorder(cfg)
         self._lock = threading.Lock()
         self._words = dictionary.load()
+        self._english = True                     # last dictation got the English passes
         if cfg.get("sounds"):
             sounds.warm_up()   # pre-open the tick stream so the first cue is instant
 
@@ -90,6 +103,7 @@ class Controller:
                 return
             if self.engine.state == "error":
                 log.error("engine failed to load: %s", self.engine.error)
+                self.post(lambda e=self.engine.error or "": self.on_engine_error(e))
                 return
             try:
                 self._recorder.start()
@@ -105,6 +119,8 @@ class Controller:
             if app:
                 self.last_app = app              # Settings offers it as "Add <app>"
             self.cleanup_mode = effective_mode(self.cfg, app)
+            if getattr(self.engine, "lang", "en") not in ("en", "auto"):
+                self.cleanup_mode = "off"        # English cleanup on Arabic: never
             self._preview_gen += 1
             self._utter += 1                     # a correction watch on the last paste ends
             self._set_state("recording")
@@ -168,7 +184,8 @@ class Controller:
                 interval = max(PREVIEW_MIN_S, 2 * (time.perf_counter() - t0))
                 if gen != self._preview_gen:
                     return
-                text, _ = dictionary.apply(text, self._words)
+                if english(getattr(self.engine, "lang", "en"), text):
+                    text, _ = dictionary.apply(text, self._words)
                 self.post(lambda t=text: self._deliver_preview(gen, t))
         except Exception:
             # off for this utterance only; the paste never depends on the preview
@@ -188,8 +205,11 @@ class Controller:
             text = self.engine.transcribe(clip)
             if not text:
                 return
-            text, applied = dictionary.apply(text, self._words)
-            mode = self.cleanup_mode
+            self._english = eng = english(getattr(self.engine, "lang", "en"), text)
+            applied = []
+            if eng:
+                text, applied = dictionary.apply(text, self._words)
+            mode = self.cleanup_mode if eng else "off"
             if mode == "fast":
                 text = fastclean.clean(text)
             elif mode == "ai":
@@ -207,7 +227,7 @@ class Controller:
             # spoken commands run AFTER cleanup: Fast mode adds a closing full stop,
             # which would otherwise land after a trailing "new line"
             text, send = fastclean.split_send(text, self.cfg.get("send_phrase", ""))
-            if self.cfg.get("spoken_punctuation", True):
+            if eng and self.cfg.get("spoken_punctuation", True):
                 text = fastclean.spoken(text)
             if not text.strip() and not send:
                 return
@@ -284,7 +304,7 @@ class Controller:
             log.info("paste read-back: %s (risky=%s, user acted=%s)", v, risky, acted)
             if v == "not_landed" or (risky and v != "landed"):
                 self.post(lambda: self.on_paste_risk())
-            elif v == "landed" and self.cfg.get("learn_corrections", True):
+            elif v == "landed" and self._english and self.cfg.get("learn_corrections", True):
                 base = later if later is not None and later.text is not None else after
                 self._watch(base, text, utter)
         except Exception:

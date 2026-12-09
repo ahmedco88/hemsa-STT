@@ -25,6 +25,18 @@ def test_a_single_overlong_word_still_shows():
     assert hud_mod.tail_lines("x" * 50, len, 10) == ["x" * 50]
 
 
+# ---- above_orb: the pill must never cover an orb parked bottom-centre ----
+def test_pill_lifts_clear_of_an_overlapping_orb():
+    # pill 400x60 at (760, 960); orb 56x56 at (930, 980), right under it
+    y = hud_mod.above_orb(760, 960, 400, 60, (930, 980, 56, 56), 10)
+    assert y + 60 + 10 == 980
+
+
+def test_pill_stays_put_when_the_orb_is_elsewhere():
+    assert hud_mod.above_orb(760, 960, 400, 60, (1850, 500, 56, 56), 10) == 960
+    assert hud_mod.above_orb(760, 960, 400, 60, None, 10) == 960
+
+
 # ---- Recorder.snapshot ----
 def _bare_recorder(rate=audio.SAMPLE_RATE):
     import threading

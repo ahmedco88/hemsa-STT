@@ -11,7 +11,7 @@
 ;     inconsistent with it anyway
 
 #define AppName "Hemsa"
-#define AppVersion "0.6.6"
+#define AppVersion "0.7.3"
 #define AppPublisher "Ahmed Al-Obaidi"
 #define AppURL "https://github.com/ahmedco88/hemsa-STT"
 
@@ -60,6 +60,8 @@ Source: "..\dist\Hemsa\*"; DestDir: "{app}"; \
 ; binary. A link in the README does not do that for someone who only ran the exe.
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+; full texts for licences that require them (cohere_engine.py is Apache-2.0)
+Source: "..\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Hemsa.exe"

@@ -36,6 +36,11 @@ a = Analysis(
         collect_dynamic_libs("sherpa_onnx")
         + collect_dynamic_libs("pyaudiowpatch")
         + _whisper_dlls
+        # onnxruntime (MIT, optional Cohere Nano for meetings) ships its OWN
+        # onnxruntime.dll (1.32) beside sherpa_onnx's (1.27). collect_dynamic_libs keeps
+        # each under its package folder; flattening both to the root would let one
+        # overwrite the other. --selftest loads both in one process to prove it.
+        + collect_dynamic_libs("onnxruntime")
     ),
     # certifi is collected EXPLICITLY. It used to arrive only because something
     # imported requests; if that ever stopped, the model download would fail with
@@ -55,6 +60,7 @@ a = Analysis(
         "requests",
         "pyaudiowpatch",
         "pywhispercpp.model", "_pywhispercpp",
+        "onnxruntime",
     ]
     # comtypes GENERATES its UI Automation wrapper on first use, into comtypes/gen.
     # In the frozen app that folder is read-only, so the build bundles the wrapper

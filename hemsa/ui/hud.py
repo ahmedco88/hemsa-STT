@@ -51,6 +51,18 @@ def tail_lines(text: str, measure, max_w: int, n: int = LINES) -> list[str]:
     return lines
 
 
+def above_orb(x: int, y: int, w: int, h: int, orb, gap: int) -> int:
+    """The pill's y: unchanged, or lifted clear above the orb when the two would
+    overlap (an orb snapped to the bottom edge near the centre sits right where
+    the pill lives). orb is (x, y, w, h) or None."""
+    if orb is None:
+        return y
+    ox, oy, ow, oh = orb
+    if x < ox + ow and ox < x + w and y < oy + oh and oy < y + h:
+        return oy - h - gap
+    return y
+
+
 def _photo(img, size: int) -> tk.PhotoImage:
     """Pillow image -> Tk photo via PNG bytes: Tk 8.6 reads PNG itself, so this
     needs no PIL.ImageTk compiled module in the bundle."""
@@ -79,6 +91,7 @@ class Hud:
         self._letter = ""
         self._k = px(100) / 100
         self.w, self.h = px(MIN_W), px(ROW_H)
+        self.avoid = None                   # the orb's Toplevel, set by the app
         self.win.withdraw()
         winutil.set_noactivate(self.win)
 
@@ -133,7 +146,19 @@ class Hud:
         self.canvas.config(width=self.w, height=self.h)
         left, _t, right, bottom = winutil.work_area()
         x = left + ((right - left) - self.w) // 2
-        self.win.geometry(f"{self.w}x{self.h}+{x}+{bottom - self.h - px(14)}")
+        y = above_orb(x, bottom - self.h - px(14), self.w, self.h,
+                      self._orb_rect(), px(10))
+        self.win.geometry(f"{self.w}x{self.h}+{x}+{y}")
+
+    def _orb_rect(self):
+        """(x, y, w, h) of the orb when it is on screen, else None."""
+        try:
+            o = self.avoid
+            if o is None or not winutil.is_window_visible(o):
+                return None
+            return o.winfo_x(), o.winfo_y(), o.winfo_width(), o.winfo_height()
+        except tk.TclError:
+            return None
 
     # ---- drawing ----
     def _animate(self) -> None:
@@ -147,9 +172,13 @@ class Hud:
         c.create_polygon(_pill_points(e, e, w - e, h - e, r), smooth=True,
                          fill=P.DARK_CARD, outline=P.DARK_LINE)
 
+        # Arabic: right-aligned, in an RTL embedding, so the "…" for dropped words
+        # sits on the right where the line starts (theme.bidi)
+        rtl = theme.is_rtl(self._text)
         for i, line in enumerate(self._lines):
-            c.create_text(PAD * k, (14 + LINE_H * i) * k, text=line, anchor="nw",
-                          fill=P.DARK_INK, font=theme.F.dark)
+            c.create_text((w - PAD * k) if rtl else PAD * k, (14 + LINE_H * i) * k,
+                          text=f"{theme.RLE}{line}{theme.PDF}" if rtl else line,
+                          anchor="ne" if rtl else "nw", fill=P.DARK_INK, font=theme.F.dark)
 
         cy = h - ROW_H * k / 2               # centre line of the status row
         x = PAD * k

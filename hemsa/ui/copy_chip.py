@@ -85,6 +85,15 @@ class CopyChip:
                    f"it added {', '.join(numbers[:3])}, which you did not say")
         self._place(NOTICE_MS)
 
+    def not_ready(self, detail: str) -> None:
+        """A keypress refused because the chosen engine is not loaded (Cohere still
+        downloading, or failed). Silence there reads as a broken hotkey."""
+        self._on_click = lambda: None
+        self._draw("Speech engine not ready",
+                   "still downloading, try again shortly" if "ownload" in detail
+                   else "Settings, Dictation says why")
+        self._place(NOTICE_MS)
+
     def _place(self, hide_after: int) -> None:
         ox, oy = self._orb.win.winfo_x(), self._orb.win.winfo_y()
         left, top, right, _b = winutil.work_area()

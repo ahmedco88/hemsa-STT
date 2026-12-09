@@ -26,6 +26,7 @@ RING_TOP_WPM = 160       # a full ring: fast, fluent speech
 PAD = 40                 # logical px, through px() at use time
 PREVIEW = 140
 PILL_INSET = 52          # Copy pill's gap from the right edge: it clears the star
+RTL_PAD = 170          # right pad of an Arabic row: clears the pills (PILL_INSET + both)
 REPLAY_AFTER_S = 60      # the ring sweeps again only after this long hidden
 
 
@@ -302,10 +303,15 @@ class HomePage(tk.Frame):
         star = Star(row, on=bool(entry.get("star")),
                     command=lambda on, e=entry: self._set_star(e, on))
         star.pack(side="right", padx=(0, px(16)))
-        body = tk.Label(row, text=history.preview(text, PREVIEW), font=theme.F.body,
-                        anchor="w", justify="left", bg=P.CARD, fg=P.INK,
-                        wraplength=self._wrap_width())
-        body.pack(side="left", fill="x", expand=True, pady=px(13), padx=(0, px(96)))
+        shown = history.preview(text, PREVIEW)
+        rtl = theme.is_rtl(shown)            # Arabic reads right-aligned (theme.bidi)
+        body = tk.Label(row, text=theme.bidi(shown), font=theme.font_for(shown, theme.F.body),
+                        anchor="e" if rtl else "w", justify="right" if rtl else "left",
+                        bg=P.CARD, fg=P.INK, wraplength=self._wrap_width())
+        # an Arabic row is right-aligned, so its FIRST words sit where the hover
+        # pills appear: clear the whole Delete + Copy block, not just the star
+        body.pack(side="left", fill="x", expand=True, pady=px(13),
+                  padx=(0, px(RTL_PAD if rtl else 96)))
         self._texts.append(body)
         # both pills in one frame so a single place() positions them: placing them
         # separately means measuring Copy to know where Delete starts

@@ -8,6 +8,7 @@ NAME (`_slot("MIST")`), never captured as a value: a captured hex is the
 switch until something happened to repaint. Nothing in this file holds a hex.
 """
 
+import functools
 import tkinter as tk
 from tkinter import font as tkfont
 
@@ -279,20 +280,46 @@ class PillButton(tk.Canvas):
         self._paint()
 
 
+@functools.lru_cache(maxsize=256)
+def _toggle_png(track: str, knob: str, w: int, h: int, k: int, x: int,
+                ss: int = 4) -> str:
+    """One toggle frame as base64 PNG, drawn by Pillow at ss x and scaled down.
+
+    Tk's canvas has no anti-aliasing and a smooth=True polygon only passes NEAR its
+    control points, so the old track came out as a rounded rectangle with jagged
+    corners, not a pill. Pillow draws true semicircle ends; LANCZOS gives the soft
+    edge. PNG through tk.PhotoImage(data=) like hud._photo, so the bundle needs no
+    compiled PIL.ImageTk. Cached: the slide animation asks for the same few frames."""
+    import base64
+    import io
+    from PIL import Image, ImageDraw
+    W, H, K, X = w * ss, h * ss, k * ss, x * ss
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((0, 0, W - 1, H - 1), radius=H // 2, fill=track)
+    m = (H - K) // 2
+    d.ellipse((X, m + ss, X + K, m + K + ss), fill=(0, 0, 0, 40))     # soft shadow
+    d.ellipse((X, m, X + K, m + K), fill=knob)
+    im = im.resize((w, h), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+
 class Toggle(tk.Canvas):
     # logical sizes; the instance carries the px() ones (self.w, self.h, ...)
-    W, H, KNOB, MARGIN = 38, 22, 16, 3
+    W, H, KNOB = 44, 24, 18
 
     def __init__(self, parent: tk.Misc, variable: tk.BooleanVar, command=None,
                  ground: str = "CARD"):
-        self.w, self.h = px(self.W), px(self.H)
-        self.knob, self.margin = px(self.KNOB), px(self.MARGIN)
+        self.w, self.h, self.knob = px(self.W), px(self.H), px(self.KNOB)
+        self.margin = (self.h - self.knob) // 2
         super().__init__(parent, width=self.w, height=self.h, highlightthickness=0,
                          bd=0, cursor="hand2")
         self._var, self._command, self._ground = variable, command, ground
-        self._track = self.create_polygon(*_pill_points(0, 0, self.w, self.h, self.h / 2),
-                                          smooth=True, width=0)
-        self._knob = self.create_oval(0, 0, 0, 0, width=0)
+        self._img: tk.PhotoImage | None = None
+        self._item = self.create_image(0, 0, anchor="nw")
         self._x = self._target_x()
         self._gen = 0
         self.bind("<Button-1>", self._click)
@@ -336,10 +363,12 @@ class Toggle(tk.Canvas):
 
     def _draw(self) -> None:
         on = bool(self._var.get())
-        self.itemconfigure(self._track, fill=P.ACCENT if on else P.MIST)
-        y = (self.h - self.knob) / 2
-        self.coords(self._knob, self._x, y, self._x + self.knob, y + self.knob)
-        self.itemconfigure(self._knob, fill=P.CARD)
+        # off track: a quiet grey a step darker than MIST, so OFF still reads as a
+        # control on a white card (plain MIST nearly vanished)
+        track = P.ACCENT if on else mix(P.MIST, P.MUTED, 0.22)
+        data = _toggle_png(track, P.CARD, self.w, self.h, self.knob, round(self._x))
+        self._img = tk.PhotoImage(master=self, data=data)
+        self.itemconfigure(self._item, image=self._img)
         self.configure(bg=_slot(self._ground))
 
     def restyle(self) -> None:

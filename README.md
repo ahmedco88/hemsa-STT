@@ -89,10 +89,20 @@ Hemsa run from source with `pip install av`. Details in
 
 **Optional Whisper for meetings.** Settings > Meetings can switch the transcription
 engine from Parakeet to Whisper large-v3-turbo, with a language choice (English,
-Arabic, auto-detect; Arabic is untested). It is for meetings and imported files only; dictation always
-uses Parakeet. Whisper takes roughly as long as the recording on a CPU, and you supply
+Arabic, auto-detect; Arabic is untested). It is for meetings and imported files only; Whisper is too
+slow to dictate with. Whisper takes roughly as long as the recording on a CPU, and you supply
 the model file (`ggml-large-v3-turbo-q5_0.bin`, in a `whisper-large-v3-turbo` folder
 beside the Parakeet model folder). Hemsa never downloads it.
+
+**Optional Cohere Transcribe 2 Nano for meetings and dictation.** A third meetings engine,
+and the second dictation engine (Settings, Dictation), for 14 languages including Arabic.
+Arabic dictation keeps the model's own words: the word list, cleanup, digit rules and spoken
+commands are English only, so they are skipped (only the spacing is fitted to the cursor). It ran about 15-20x faster than
+real time on a CPU-only test PC. Choosing it downloads the model once (about 270 MB) from
+[whisperian/cohere-transcribe-2.0-nano-onnx](https://huggingface.co/whisperian/cohere-transcribe-2.0-nano-onnx),
+pinned to one revision, then checks every file's checksum and unpacks it beside the
+Parakeet model folder. Nothing is downloaded unless you choose Cohere. Like any model that writes
+words one at a time, it can occasionally add a word nobody said, so check names and numbers.
 
 **Three things to be clear about before you use it.**
 
@@ -218,6 +228,9 @@ a medical question means inventing a dose.
 - **Speech-to-text:** [Parakeet TDT 0.6B v2](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8)
   (int8, English) via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), CPU only,
   around 40x real time. Model licence: CC-BY-4.0.
+- **Optional second engine:** [Cohere Transcribe 2 Nano](https://huggingface.co/whisperian/cohere-transcribe-2.0-nano-onnx)
+  via onnxruntime, for Arabic and 12 more languages (auto-detect included). Downloaded only
+  if you choose it. Model licence: Apache-2.0.
 - **Cleanup, in two flavours, off by default.** *Fast* is rules only: it drops
   "um" and "uh", fixes spacing and capitals, and writes numbers and units the way
   a note does, so "eighty kilograms" lands as "80 kg" and "sixteen" as "16". It is
@@ -236,7 +249,7 @@ a medical question means inventing a dose.
   summary uses the same local `qwen3.5:2b` as cleanup. Imported files are decoded
   with Windows' own codecs (PyAV too, when run from source). Meetings are stored in `%LOCALAPPDATA%\Hemsa\`, like everything else.
 - **Live words:** while you hold the key, the pill shows a rough draft of what you
-  have said so far (the last few seconds, re-read by the same Parakeet engine) and
+  have said so far (the last few seconds, re-read by the same dictation engine) and
   the icon of the app the text will land in. Turn it off in Settings when sharing
   your screen.
 - **Voice commands:** say "new line", "new paragraph", "comma", "full stop" or
@@ -255,11 +268,12 @@ a medical question means inventing a dose.
 
 ### What touches the network
 
-Three things, all optional and all visible:
+Four things, all optional and all visible:
 
 | When | What | Goes where |
 |---|---|---|
 | First run | Downloads the speech model from Hugging Face | out to the internet, sends nothing about you |
+| If you choose Cohere (meetings or dictation) | Downloads that model once from Hugging Face | out to the internet, sends nothing about you |
 | If you tick "check for updates" | Asks GitHub for the latest version number | out to the internet, sends nothing about you |
 | AI cleanup, or a meeting summary | Sends the text to Ollama | `localhost` only, unless you repoint `ollama_url` yourself |
 

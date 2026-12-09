@@ -55,8 +55,10 @@ DEFAULTS = {
     "history_cap": 200,
     "meeting_treatment": "ai",     # ai = transcript + summary, fast = transcript only
     "meeting_source": "both",      # both = mic + system audio, mic = microphone only
-    "meeting_engine": "parakeet",  # parakeet | whisper (meetings only, never dictation)
-    "meeting_language": "en",      # Whisper only: en | ar | auto
+    "meeting_engine": "parakeet",  # parakeet | whisper | cohere (meetings only)
+    "meeting_language": "en",      # Whisper/Cohere: en | ar | auto
+    "dictation_engine": "parakeet",  # parakeet | cohere (Whisper is too slow to dictate)
+    "dictation_language": "ar",    # Cohere dictation: a cohere_engine.LANGUAGES key
     "meeting_prompt": False,       # offer to record when Teams/Zoom/... opens the mic.
                                    # OFF by default: recording a call needs consent
 }

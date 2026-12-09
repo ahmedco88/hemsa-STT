@@ -20,7 +20,9 @@ SIZE = 56                # logical; self.size is the px() one
 DRAG_THRESHOLD = 6
 ALPHA_IDLE = 0.82
 ALPHA_HOVER = 1.0
-WATCHDOG_MS = 3000       # how often the orb is re-checked against the desktop
+WATCHDOG_MS = 1000       # how often the orb is re-checked against the desktop
+                         # (a few syscalls; 1 s so a lost orb or a fullscreen
+                         # video is noticed before the user goes looking)
 
 
 class Orb:
@@ -60,12 +62,14 @@ class Orb:
         self._draw()
         self._animating = False
         self._dragging = False
+        self._fs_hidden = False         # withdrawn by the watchdog for a fullscreen app
         if not cfg.get("show_orb", True):
             self.win.withdraw()
         self.win.after(WATCHDOG_MS, self._ensure_visible)
 
     # ---- visibility ----
     def show(self, visible: bool) -> None:
+        self._fs_hidden = False         # the watchdog re-decides on its next tick
         if visible:
             self.win.deiconify()
             winutil.set_noactivate(self.win)
@@ -175,12 +179,28 @@ class Orb:
           still says yes, and ordinary windows then cover it.
           winutil.ensure_topmost puts it back.
 
+        * A fullscreen app (video, game, slideshow) is in front on this monitor.
+          Then the orb is deliberately withdrawn, and comes back when it ends.
+
         All checks are a couple of syscalls, so a plain timer is enough - there
         is no reliable Tk event for either.
         """
         log = logging.getLogger("hemsa.orb")
         try:
-            if not self._dragging and self.cfg.get("show_orb", True):
+            fullscreen = winutil.fullscreen_over(self.win)
+            if fullscreen and not self._fs_hidden and self.cfg.get("show_orb", True):
+                # a fullscreen video or game: step aside, come back when it ends
+                self._fs_hidden = True
+                self.win.withdraw()
+            elif self._fs_hidden and not fullscreen:
+                self._fs_hidden = False
+                if self.cfg.get("show_orb", True):
+                    self.win.deiconify()
+                    self.win.attributes("-topmost", True)
+                    winutil.set_noactivate(self.win)
+                    self._draw()
+            if (not self._dragging and not self._fs_hidden
+                    and self.cfg.get("show_orb", True)):
                 if not winutil.is_window_visible(self.win):
                     log.info("orb was hidden by the OS - showing it again")
                     self.win.deiconify()

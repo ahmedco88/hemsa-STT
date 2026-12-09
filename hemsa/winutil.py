@@ -80,6 +80,50 @@ def ensure_topmost(win) -> bool:
         return False
 
 
+WS_CAPTION = 0x00C00000
+
+
+def fullscreen_over(win) -> bool:
+    """Is the foreground window a fullscreen app (a YouTube video, a game, a
+    slideshow) on the same monitor as `win`? Fullscreen = covers the WHOLE
+    monitor and has no title bar. The title-bar test is what keeps an ordinary
+    maximised window out when the taskbar auto-hides (it covers the monitor
+    too, but keeps its caption); the desktop itself is excluded by class."""
+    class RECT(ctypes.Structure):
+        _fields_ = [("l", ctypes.c_long), ("t", ctypes.c_long),
+                    ("r", ctypes.c_long), ("b", ctypes.c_long)]
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_ulong), ("rcMonitor", RECT),
+                    ("rcWork", RECT), ("dwFlags", ctypes.c_ulong)]
+    try:
+        user32 = ctypes.windll.user32
+        user32.GetForegroundWindow.restype = ctypes.c_void_p
+        user32.MonitorFromWindow.restype = ctypes.c_void_p
+        fg = user32.GetForegroundWindow()
+        if not fg:
+            return False
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(ctypes.c_void_p(fg), cls, 64)
+        if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd"):
+            return False
+        if user32.GetWindowLongW(ctypes.c_void_p(fg), -16) & WS_CAPTION == WS_CAPTION:
+            return False                                       # GWL_STYLE
+        mon = user32.MonitorFromWindow(ctypes.c_void_p(fg), 2)  # NEAREST
+        if mon != user32.MonitorFromWindow(ctypes.c_void_p(_top_level_hwnd(win)), 2):
+            return False                # fullscreen on ANOTHER monitor: leave the orb
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        r = RECT()
+        if not (user32.GetMonitorInfoW(ctypes.c_void_p(mon), ctypes.byref(mi))
+                and user32.GetWindowRect(ctypes.c_void_p(fg), ctypes.byref(r))):
+            return False
+        m = mi.rcMonitor
+        return r.l <= m.l and r.t <= m.t and r.r >= m.r and r.b >= m.b
+    except Exception:
+        return False                    # unknown: keep the orb, never hide on a guess
+
+
 def virtual_bounds() -> tuple[int, int, int, int]:
     """The whole desktop across every monitor: left, top, right, bottom.
 

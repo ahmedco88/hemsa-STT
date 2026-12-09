@@ -34,6 +34,17 @@ the log.
 model file (OpenAI large-v3-turbo, MIT, ggml Q5_0 conversion) is **not** bundled or
 downloaded by Hemsa; the user supplies it. Dictation never uses Whisper.
 
+## Cohere Transcribe 2 Nano (optional, meetings and dictation)
+
+`onnxruntime` (MIT, Microsoft) ships in the installer, with its dependencies
+`protobuf` (BSD-3), `flatbuffers` (Apache-2.0) and `packaging` (Apache-2.0/BSD-2). The
+model is **not** bundled; Hemsa downloads it only when the user chooses Cohere. It is the
+`whisperian/cohere-transcribe-2.0-nano-onnx` conversion (Apache-2.0) of Cohere Labs'
+Cohere Transcribe 2 Nano (Apache-2.0), whose decoder is Masterx's Apache-2.0 ONNX
+conversion. `hemsa/cohere_engine.py` ports that conversion's `transcribe.py` and
+`unpack.py` (Apache-2.0) to numpy, so **that one file is Apache-2.0, not MIT**: its
+full licence text ships as `licenses/Apache-2.0.txt`, in the repo and the installer.
+
 ## Media import (meetings) - NOT in the installer
 
 The installed app imports `.m4a`, `.mp3`, `.wav` and `.mp4` through **Windows'

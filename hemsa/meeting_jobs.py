@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import (dictionary, importer, longform, meeting_audio, meetings, summarize,
+from . import (cohere_engine, dictionary, importer, longform, meeting_audio, meetings, summarize,
                whisper_engine)
 
 log = logging.getLogger("hemsa.meeting_jobs")
@@ -156,14 +156,18 @@ class MeetingJobs:
             def _progress(done, total, base=base):
                 self.progress = (base[0] + done, base[0] + total)
 
-            # Whisper is loaded for this meeting only (~1.5 GB) and raises, rather
-            # than falling back to Parakeet, if its model is missing.
-            use_whisper = self.cfg.get("meeting_engine", "parakeet") == "whisper"
-            engine = (whisper_engine.WhisperEngine(self.cfg) if use_whisper
-                      else self.engine)
-            chunk_s = whisper_engine.CHUNK_S if use_whisper else longform.MAX_CHUNK_S
-            self.engine_name = ("Whisper large-v3-turbo" if use_whisper
-                                else "Parakeet")
+            # Whisper and Cohere are loaded for this meeting only and raise, rather
+            # than falling back to Parakeet, if their model is missing.
+            choice = self.cfg.get("meeting_engine", "parakeet")
+            if choice == "whisper":
+                engine = whisper_engine.WhisperEngine(self.cfg)
+                chunk_s, self.engine_name = whisper_engine.CHUNK_S, "Whisper large-v3-turbo"
+            elif choice == "cohere":
+                engine = cohere_engine.CohereEngine(self.cfg)
+                chunk_s, self.engine_name = cohere_engine.CHUNK_S, cohere_engine.ENGINE_NAME
+            else:
+                engine = self.engine
+                chunk_s, self.engine_name = longform.MAX_CHUNK_S, "Parakeet"
             try:
                 for name, channel in (("me.wav", "me"), ("them.wav", "them"),
                                       ("import.wav", "me")):

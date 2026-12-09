@@ -68,7 +68,8 @@ class _App:
     def __init__(self, cfg):
         self.cfg = cfg
         self.engine = _Engine()
-        self.ctl = type("Ctl", (), {"_recorder": type("R", (), {"reopen": staticmethod(lambda: None)})()})()
+        self.ctl = type("Ctl", (), {"_recorder": type("R", (), {"reopen": staticmethod(lambda: None)})(),
+                                    "engine": self.engine})()
         self.orb = type("Orb", (), {"show": staticmethod(lambda v: None)})()
         self.calls = []
 

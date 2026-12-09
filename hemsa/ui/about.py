@@ -17,6 +17,7 @@ from .scale import px
 from .widgets import PillButton, ScrollFrame
 
 REPO_URL = "https://github.com/ahmedco88/hemsa-STT"
+AUTHOR_URL = "https://mrobaidi.com"     # a constant, never built from data
 PAD = 40                 # logical px, both through px() at use time
 WRAP = 620
 
@@ -55,11 +56,20 @@ class AboutPage(tk.Frame):
             "On release the clip goes to a speech model on this CPU, your word list "
             "corrections are applied, and the text is pasted at the cursor.")
 
-        self._section("Speech recognition")
+        eng = cfg.get("dictation_engine", "parakeet")
+        self._section("Speech recognition: English" + ("  (in use)" if eng == "parakeet" else ""))
         self._kv("Model", model_manifest.MODEL_NAME)
         self._kv("Details", f"{model_manifest.MODEL_DETAIL}, ~40x real time")
         self._kv("Runtime", "sherpa-onnx (ONNX Runtime)")
         self._kv("Licence", model_manifest.MODEL_LICENCE)
+
+        self._section("Speech recognition: Arabic and 12 more" +
+                      ("  (in use)" if eng == "cohere" else "  (optional)"))
+        self._kv("Model", "Cohere Transcribe 2 Nano, by Cohere Labs")
+        self._kv("Details", "4-bit encoder, INT8 decoder, 14 languages with auto-detect, "
+                            "about 270 MB, downloaded only if you choose it")
+        self._kv("Runtime", "ONNX Runtime 1.32")
+        self._kv("Licence", "Apache 2.0")
 
         self._section("Cleanup (optional)")
         mode = cfg.get("cleanup_mode", "off")
@@ -83,8 +93,8 @@ class AboutPage(tk.Frame):
         self._section("Your data")
         self._para(
             "Nothing you dictate leaves this PC. No account, no telemetry, no analytics. "
-            "The only network use is the one-time model download and the optional update "
-            f"check. Settings, history, meetings and your word list live in {config.DATA_DIR}.")
+            "The only network use is the one-time model download (and Cohere's, only if "
+            f"you choose it) and the optional update check. Settings, history, meetings and your word list live in {config.DATA_DIR}.")
 
         bar = tk.Frame(self._page)
         bar.pack(fill="x", padx=px(PAD), pady=(px(18), px(20)))
@@ -93,8 +103,13 @@ class AboutPage(tk.Frame):
                          command=lambda: webbrowser.open(REPO_URL))
         btn.pack(side="left")
         self._widgets.append(btn)
-        ttk.Label(bar, style="Muted.TLabel", text="MIT licence  ·  Built by Ahmed Al-Obaidi"
-                  ).pack(side="left", padx=px(16))
+        ttk.Label(bar, style="Muted.TLabel", text="MIT licence  ·  Built by"
+                  ).pack(side="left", padx=(px(16), px(4)))
+        # the name is a link to the author's portfolio: accent, underlined, hand
+        self._author = tk.Label(bar, text="Ahmed Al-Obaidi", cursor="hand2",
+                                font=(*theme.F.small[:2], "underline"))
+        self._author.pack(side="left")
+        self._author.bind("<Button-1>", lambda e: webbrowser.open(AUTHOR_URL))
 
     # ---- little layout helpers ----
     def _section(self, text: str) -> None:
@@ -121,3 +136,4 @@ class AboutPage(tk.Frame):
             w.configure(bg=P.PAPER)
         for w in self._widgets:
             w.restyle()
+        self._author.configure(bg=P.PAPER, fg=P.ACCENT, activeforeground=P.DEEP)

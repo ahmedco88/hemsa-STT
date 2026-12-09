@@ -111,8 +111,9 @@ class OnboardingWindow:
         self.update_var = tk.BooleanVar(value=bool(self.cfg.get("update_check")))
         self._toggle_row("Check GitHub for new versions on start (optional)", self.update_var)
         ttk.Label(self.win, style="Muted.TLabel", wraplength=px(460), justify="left",
-                  text=("The update check is the only time Hemsa uses the internet after "
-                        "setup. It sends nothing about you.")).pack(
+                  text=("After setup, Hemsa only uses the internet for this update check, "
+                        "or to download the optional Cohere meetings model if you choose "
+                        "it. Neither sends anything about you.")).pack(
                             anchor="w", padx=px(PAD), pady=(px(2), 0))
 
     def _toggle_row(self, text: str, var: tk.BooleanVar) -> None:

@@ -37,6 +37,7 @@ class Shell:
         self.current: str | None = None
         self.visible = False
         self._recording = False
+        self._tick_id: str | None = None
         self.win = tk.Toplevel(root)
         self.win.title("Hemsa")
         self.win.minsize(px(MIN_W), px(MIN_H))
@@ -57,11 +58,21 @@ class Shell:
         self._main.pack(side="left", fill="both", expand=True)
 
         self._brand_row = tk.Frame(self._side)
-        self._brand_row.pack(fill="x", padx=px(22), pady=(px(22), px(18)))
+        self._brand_row.pack(fill="x", padx=px(22), pady=(px(22), px(6)))
         self._brand = tk.Label(self._brand_row, text="Hemsa", font=theme.F.brand)
         self._brand.pack(side="left")
         self._ver = tk.Label(self._brand_row, text=f"v{hemsa.__version__}", font=theme.F.small)
         self._ver.pack(side="left", padx=(px(8), 0), pady=(px(9), 0))
+        # which engine is listening, so a language switch is visible without
+        # opening Settings; the dot carries its state (ready, loading, error)
+        self._engine_row = tk.Frame(self._side)
+        self._engine_row.pack(fill="x", padx=px(22), pady=(0, px(14)), after=self._brand_row)
+        self._engine_dot = tk.Canvas(self._engine_row, width=px(7), height=px(7),
+                                     highlightthickness=0, bd=0)
+        self._engine_dot.pack(side="left", padx=(0, px(6)))
+        self._engine_dot.create_oval(0, 0, px(7), px(7), width=0, tags="dot")
+        self._engine_lbl = tk.Label(self._engine_row, font=theme.F.small, anchor="w")
+        self._engine_lbl.pack(side="left")
 
         self._nav: dict[str, dict] = {}
         for name, label in NAV:
@@ -111,6 +122,7 @@ class Shell:
         if not self.visible:
             self.win.deiconify()
             self.visible = True
+            self._engine_tick()
         self.win.lift()
         self.win.focus_force()
         if hasattr(page, "on_show"):
@@ -119,6 +131,27 @@ class Shell:
             except Exception:
                 # a page that cannot load must not take the window down
                 log.exception("page %s failed to show", name)
+
+    def _engine_tick(self) -> None:
+        """Refresh the engine line while the window is open: an attribute read, no
+        I/O, so a 2 s tick costs nothing and catches loading -> loaded."""
+        if self._tick_id is not None:      # one chain only, even after hide/show
+            self.win.after_cancel(self._tick_id)
+            self._tick_id = None
+        if not self.visible or self._app is None:
+            return
+        from .. import cohere_engine
+        e = getattr(getattr(self._app, "ctl", None), "engine", None)
+        if e is None:                        # no engine yet (or a test double)
+            return
+        name = ("Parakeet · English" if e is self._app.engine else
+                f"Cohere · {dict(cohere_engine.LANGUAGES).get(e.lang, e.lang)}")
+        colour = {"loaded": P.OK, "loading": P.WARN}.get(e.state, P.DANGER)
+        if e.state == "error" and getattr(e, "_phase", "") == "waiting":
+            colour = P.WARN
+        self._engine_lbl.configure(text=name)
+        self._engine_dot.itemconfigure("dot", fill=colour)
+        self._tick_id = self.win.after(2000, self._engine_tick)
 
     def hide(self) -> None:
         if self.current:
@@ -151,8 +184,10 @@ class Shell:
 
     def restyle(self) -> None:
         theme.apply(self.win)
-        for w in (self._side, self._main, self._brand_row, self._foot):
+        for w in (self._side, self._main, self._brand_row, self._foot,
+                  self._engine_row, self._engine_dot):
             w.configure(bg=P.PAPER)
+        self._engine_lbl.configure(bg=P.PAPER, fg=P.MUTED)
         self._rule.configure(bg=P.LINE)
         self._brand.configure(bg=P.PAPER, fg=P.INK)
         self._ver.configure(bg=P.PAPER, fg=P.MUTED)

@@ -312,3 +312,18 @@ def test_stop_transcribing_keeps_what_was_read_and_skips_the_summary(env, monkey
     assert m["status"] == "stopped" and "Stopped by you" in m["error"]
     assert [s["text"] for s in m["segments"]] == ["first part"]
     assert not called
+
+
+def test_cohere_model_missing_ends_in_error_not_parakeet(env, tmp_path):
+    meetings = env
+    from hemsa import meeting_jobs
+    jobs = meeting_jobs.MeetingJobs(
+        {"meeting_treatment": "fast", "meeting_engine": "cohere",
+         "models_dir": str(tmp_path / "parakeet-v2")}, FakeEngine(),
+        FakeController(), on_change=lambda mid: None)
+    mid = meetings.create("import")
+    meetings.folder(mid).mkdir(parents=True, exist_ok=True)
+    (meetings.folder(mid) / "import.wav").write_bytes(b"RIFF")
+    jobs.retry_summary(mid)
+    assert wait_done(meetings, mid) == "error"
+    assert "Cohere model not found" in meetings.get(mid)["error"]
