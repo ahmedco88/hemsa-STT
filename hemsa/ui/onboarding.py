@@ -238,7 +238,10 @@ class OnboardingWindow:
 
     def run(self) -> bool:
         """Block until the window closes. True if setup was completed."""
-        winutil.place_near_tray(self.win, 540, 690)
+        # px() like every other size in this window: a bare 540x690 stayed 540x690
+        # real pixels while the content grew, and at 250% the Download button was
+        # squeezed out entirely, so Start could never turn on
+        winutil.place_near_tray(self.win, px(540), px(690))
         self.win.deiconify()
         self.win.focus_force()
         self.root.wait_window(self.win)
