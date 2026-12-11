@@ -21,8 +21,12 @@ from . import model_manifest
 
 log = logging.getLogger("hemsa.download")
 
+# a commit, not "main", like cohere_engine.REVISION: the repo's owner re-exported
+# every .onnx on 2026-11-07 (new hashes, encoder 98 KB bigger), so resolve/main
+# failed the checksum on every fresh install. FILES were taken from this commit.
+REVISION = "1ab9323565ddb038682214b292f588070a538ce2"
 BASE_URL = ("https://huggingface.co/csukuangfj/"
-            "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/main")
+            f"sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/{REVISION}")
 
 CHUNK = 1 << 20          # 1 MB
 TIMEOUT = (10, 60)       # connect, read - per chunk, not for the whole transfer
