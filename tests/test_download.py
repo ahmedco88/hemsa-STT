@@ -28,6 +28,14 @@ def test_manifest_is_internally_consistent():
         assert download.file_url(f).startswith("https://huggingface.co/")
 
 
+def test_the_model_is_pinned_to_the_revision_the_checksums_came_from():
+    """resolve/main moved on 2026-11-07 when the model was re-exported: new
+    hashes, and every fresh install failed with "checksum mismatch". A commit
+    cannot move out from under FILES."""
+    assert len(download.REVISION) == 40 and download.REVISION in download.BASE_URL
+    assert "/resolve/main" not in download.BASE_URL
+
+
 def test_needed_lists_everything_when_dir_is_empty(tmp_path):
     assert download.needed(tmp_path) == list(download.FILES)
     assert download.bytes_needed(tmp_path) == download.TOTAL_BYTES
